@@ -1,6 +1,6 @@
 // Cada minuto pregunta al panel si hay una tarea lista y la publica en el grupo de Facebook
 // usando tu propia sesion de Chrome. Pausa entre grupos y tope diario incluidos.
-var VERSION = '2.5.0';
+var VERSION = '2.7.0';
 var busy = false;
 
 function get(k) { return chrome.storage.local.get(k); }
@@ -244,7 +244,7 @@ async function fromPanel(msg, origin) {
     return 'Sesión cerrada en esta computadora.';
   }
   // Cambio de cuenta: no se arrastra nada de la anterior.
-  if (cfg.user !== msg.user) {
+  if (cfg.user && cfg.user !== msg.user) {
     if (busy) return 'Hay una publicación en curso de otra cuenta. Esperá a que termine y apretá F5.';
     await set({ pending: null, current: null, forced: null, st: {}, log: [], captured: [], capture: false });
   }
@@ -253,8 +253,25 @@ async function fromPanel(msg, origin) {
   cfg.adminToken = msg.token;
   await set({ cfg: cfg });
   await beat(cfg, 'Conectado');
-  if (msg.action === 'captureStart') { await set({ capture: true, captured: [], captureError: '' }); await injectCapture(); return 'Capturador activado. Entrá a tus grupos en Facebook.'; }
-  if (msg.action === 'captureStop') { await set({ capture: false }); await flushGroups(); return 'Capturador detenido.'; }
+  if (msg.action === 'captureStart') {
+    // Lo ya capturado se conserva: nunca se vacía la lista al reactivar.
+    await set({ capture: true, captureError: '' });
+    await injectCapture();
+    flushGroups().catch(function () {});
+    return 'Capturador activado. Entrá a tus grupos en Facebook. Los ya capturados se conservan.';
+  }
+  if (msg.action === 'scanStart') {
+    var tab = await chrome.tabs.create({ url: 'https://www.facebook.com/groups/feed/', active: true });
+    await set({ scan: true, scanTab: tab.id, capture: true, captureError: '', scanInfo: { state: 'running', found: 0, text: 'Abriendo Facebook...', at: Date.now() } });
+    return 'Recorriendo tus grupos en una pestaña nueva de Facebook. No la cierres hasta que termine.';
+  }
+  if (msg.action === 'captureFlush') {
+    await flushGroups();
+    var fo = await get(['captured', 'captureError']);
+    var left = (fo.captured || []).filter(function (g) { return !g.saved; }).length;
+    return left ? 'Quedan ' + left + ' sin guardar. ' + (fo.captureError || 'Se reintenta solo.') : 'Todos los grupos capturados están guardados en el panel.';
+  }
+  if (msg.action === 'captureStop') { await set({ capture: false, scan: false }); await flushGroups(); return 'Capturador detenido.'; }
   if (msg.action === 'limit') {
     cfg.maxPerDay = Math.max(0, Math.floor(Number(msg.id) || 0));
     cfg.limitSet = true;
@@ -307,29 +324,79 @@ chrome.tabs.onUpdated.addListener(async function (tabId, change, tab) {
   if ((await get('capture')).capture) injectInto(tabId);
 });
 
-// De a uno, para no pisar la lista ni duplicar grupos.
+// Toda escritura sobre la lista capturada pasa por esta cola, de a una, para no pisarla.
 var saving = Promise.resolve();
-// Cada grupo se anota primero en la PC y se envia al panel; si falla, se reintenta solo.
-async function flushGroups() {
-  var o = await get(['captured']);
-  var list = o.captured || [], cfg = await getCfg(), err = '';
-  for (var i = list.length - 1; i >= 0; i--) {
-    if (list[i].saved) continue;
+function locked(fn) {
+  var run = saving.then(fn);
+  saving = run.catch(function () {});
+  return run;
+}
+
+// Los grupos se anotan primero en la PC (nunca se pierden) y se mandan al panel TODOS JUNTOS
+// en un solo pedido; si falla, quedan marcados como pendientes y se reintentan solos.
+var flushing = null, flushAgain = false;
+function flushGroups() {
+  if (flushing) { flushAgain = true; return flushing; }
+  flushing = (async function () {
+    do {
+      flushAgain = false;
+      await flushOnce();
+    } while (flushAgain);
+  })().finally(function () { flushing = null; });
+  return flushing;
+}
+async function flushOnce() {
+  var cfg = await getCfg();
+  var todo = ((await get('captured')).captured || []).filter(function (g) { return !g.saved; });
+  if (!todo.length) { await set({ captureError: '' }); return; }
+  if (!cfg.workerUrl || !cfg.adminToken) { await set({ captureError: 'Falta la URL o la clave: abrí el panel para vincular la extensión.' }); return; }
+  var err = '';
+  for (var i = 0; i < todo.length && !err; i += 200) {
+    var part = todo.slice(i, i + 200);
     try {
-      var items = (await apiJson(cfg, '/api/destinations')).items || [];
-      var exists = items.some(function (d) { var m = String(d.destination_url || '').match(/\/groups\/([^\/?#]+)/); return m && m[1] === list[i].slug; });
-      if (!exists) await apiJson(cfg, '/api/destinations', 'POST', { name: list[i].name.slice(0, 120), url: 'https://www.facebook.com/groups/' + list[i].slug });
-      list[i].saved = true; list[i].old = exists;
-    } catch (e) { err = e.message; break; }
+      var r = await apiJson(cfg, '/api/destinations/bulk', 'POST', {
+        items: part.map(function (g) { return { name: String(g.name || '').slice(0, 120), url: 'https://www.facebook.com/groups/' + g.slug }; })
+      });
+      var ok = {}, fresh = {};
+      (r.saved || []).forEach(function (x) { ok[x] = 1; });
+      (r.fresh || []).forEach(function (x) { fresh[x] = 1; });
+      // Se vuelve a leer la lista y se marca por slug: así no se pisa lo que llegó mientras tanto.
+      await locked(async function () {
+        var list = (await get('captured')).captured || [];
+        list.forEach(function (g) {
+          if (!g.saved && ok[String(g.slug).toLowerCase()]) { g.saved = true; g.old = !fresh[String(g.slug).toLowerCase()]; }
+        });
+        await set({ captured: list });
+      });
+    } catch (e) { err = e.message; }
   }
-  await set({ captured: list, captureError: err ? 'No se pudo guardar en el panel (' + err.slice(0, 80) + '). Se reintenta solo.' : '' });
+  await set({ captureError: err ? 'No se pudo guardar en el panel (' + err.slice(0, 80) + '). Los grupos siguen guardados en la extensión y se reintenta solo.' : '' });
+}
+// Varios grupos juntos (los manda el recorrido automatico de la lista).
+async function saveGroups(items) {
+  await locked(async function () {
+    var o = await get(['capture', 'captured']);
+    var list = o.captured || [];
+    if (!o.capture) return;
+    var have = {};
+    list.forEach(function (g) { have[g.slug] = 1; });
+    (items || []).forEach(function (x) {
+      if (!x || !x.slug || have[x.slug]) return;
+      have[x.slug] = 1;
+      list.unshift({ slug: x.slug, name: String(x.name || '').slice(0, 120) || 'Grupo ' + x.slug, saved: false });
+    });
+    await set({ captured: list });
+  });
+  await flushGroups();
 }
 async function saveGroup(msg) {
-  var o = await get(['capture', 'captured']);
-  var list = o.captured || [];
-  if (!o.capture || list.some(function (g) { return g.slug === msg.slug; })) return;
-  list.unshift({ slug: msg.slug, name: msg.name, saved: false });
-  await set({ captured: list });
+  await locked(async function () {
+    var o = await get(['capture', 'captured']);
+    var list = o.captured || [];
+    if (!o.capture || list.some(function (g) { return g.slug === msg.slug; })) return;
+    list.unshift({ slug: msg.slug, name: msg.name, saved: false });
+    await set({ captured: list });
+  });
   await flushGroups();
 }
 
@@ -340,8 +407,20 @@ chrome.runtime.onMessage.addListener(function (msg, sender, send) {
       .then(function (r) { send({ title: r.title }); }, function () { send({}); });
     return true;
   }
+  if (msg && msg.type === 'scanReady') {
+    get(['scan', 'scanTab']).then(function (o) { send({ go: !!(o.scan && sender.tab && sender.tab.id === o.scanTab) }); });
+    return true;
+  }
+  if (msg && msg.type === 'groups') {
+    saveGroups(msg.items).catch(function (e) { return set({ captureError: e.message }); });
+    return;
+  }
+  if (msg && msg.type === 'scanDone') {
+    locked(function () { return set({ scan: false, capture: false }); }).then(function () { return flushGroups(); });
+    return;
+  }
   if (msg && msg.type === 'group') {
-    saving = saving.then(function () { return saveGroup(msg); }).catch(function (e) { return set({ captureError: e.message }); });
+    saveGroup(msg).catch(function (e) { return set({ captureError: e.message }); });
     return;
   }
   if (msg && msg.type === 'clicked') {

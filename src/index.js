@@ -22,6 +22,42 @@ function html() {
  return new Response(HTML, { headers: { ...SECURITY_HEADERS, "Content-Type": "text/html;charset=UTF-8" } });
 }
 
+function slugOf(link) {
+ const m = String(link || "").match(/facebook\.com\/groups\/([^\/?#]+)/i);
+ return m ? m[1] : "";
+}
+
+// Agrega muchos grupos de una sola vez (una lectura + inserciones en lote) y saltea los que ya existen.
+async function addDestinations(env, raw) {
+ const seen = new Set();
+ const have = await env.DB.prepare("SELECT destination_url FROM sc_destinations").all();
+ for (const d of have.results || []) { const s = slugOf(d.destination_url).toLowerCase(); if (s) seen.add(s); }
+ const fresh = [], existing = [], added = [];
+ let bad = 0;
+ for (const x of raw) {
+  const link = String((x && (x.url || x.destination_url)) || "").trim();
+  const slug = slugOf(link);
+  if (!slug || !/^https:\/\/([a-z0-9-]+\.)?facebook\.com\//i.test(link)) { bad++; continue; }
+  if (seen.has(slug.toLowerCase())) { existing.push(slug.toLowerCase()); continue; }
+  seen.add(slug.toLowerCase());
+  added.push(slug.toLowerCase());
+  fresh.push({
+   name: String((x && x.name) || "").trim().slice(0, 120) || "Grupo " + slug,
+   url: "https://www.facebook.com/groups/" + slug,
+   enabled: x && (x.enabled === false || x.enabled === 0) ? 0 : 1
+  });
+ }
+ const stmts = [];
+ for (let i = 0; i < fresh.length; i += 300) {
+  stmts.push(env.DB.prepare(
+   "INSERT INTO sc_destinations (name,platform,destination_type,destination_url,enabled) " +
+   "SELECT json_extract(value,'$.name'),'facebook','group',json_extract(value,'$.url'),json_extract(value,'$.enabled') FROM json_each(?)"
+  ).bind(JSON.stringify(fresh.slice(i, i + 300))));
+ }
+ if (stmts.length) await env.DB.batch(stmts);
+ return { added, existing, bad };
+}
+
 const MAX_IMAGES_PER_CAMPAIGN = 6;
 const MAX_B64_LENGTH = 1500000;
 
@@ -197,14 +233,52 @@ async function handle(request, env) {
    if (!name) return json({ error: "El nombre es obligatorio." }, 400);
    if (link && !/^https:\/\/([a-z0-9-]+\.)?facebook\.com\//i.test(link))
     return json({ error: "El enlace debe ser de un grupo de Facebook (https://www.facebook.com/groups/...)." }, 400);
+   if (link && slugOf(link)) {
+    const r = await addDestinations(env, [{ name, url: link }]);
+    return json({ ok: true, duplicate: r.existing.length > 0 });
+   }
    await env.DB.prepare(
     "INSERT INTO sc_destinations (name,platform,destination_type,destination_url,enabled) VALUES (?, 'facebook','group',?,1)"
    ).bind(name, link || null).run();
    return json({ ok: true });
   }
 
+  if (path === "/api/destinations/bulk" && method === "POST") {
+   const body = await request.json().catch(() => ({}));
+   const items = Array.isArray(body.items) ? body.items : [];
+   if (!items.length) return json({ error: "No hay grupos para guardar." }, 400);
+   if (items.length > 3000) return json({ error: "Máximo 3000 grupos por vez." }, 400);
+   const r = await addDestinations(env, items);
+   return json({ ok: true, added: r.added.length, existing: r.existing.length, bad: r.bad, saved: [...r.added, ...r.existing], fresh: r.added });
+  }
+
+  // Copia de seguridad que se arma sola antes de borrar todos los grupos.
+  if (path === "/api/destinations/backup" && method === "GET") {
+   const row = await env.DB.prepare("SELECT v FROM sc_kv WHERE k='dest_backup'").first();
+   let b = null;
+   try { b = row ? JSON.parse(row.v) : null; } catch (e) { b = null; }
+   return json({ backup: b ? { at: b.at, count: (b.items || []).length } : null });
+  }
+
+  if (path === "/api/destinations/restore" && method === "POST") {
+   const row = await env.DB.prepare("SELECT v FROM sc_kv WHERE k='dest_backup'").first();
+   let b = null;
+   try { b = row ? JSON.parse(row.v) : null; } catch (e) { b = null; }
+   if (!b || !(b.items || []).length) return json({ error: "No hay copia guardada." }, 404);
+   const r = await addDestinations(env, b.items);
+   return json({ ok: true, added: r.added.length, existing: r.existing.length });
+  }
+
   if (path === "/api/destinations" && method === "DELETE") {
+   // Seguro extra: hay que mandar la palabra ELIMINAR (un panel viejo o un toque accidental no borra nada).
+   const body = await request.json().catch(() => ({}));
+   if (body.confirm !== "ELIMINAR") return json({ error: "Falta la confirmación para eliminar todos los grupos." }, 400);
    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM sc_destinations").first();
+   if (n?.n) {
+    const all = await env.DB.prepare("SELECT name,destination_url AS url,enabled FROM sc_destinations ORDER BY id").all();
+    await env.DB.prepare("INSERT OR REPLACE INTO sc_kv (k,v) VALUES ('dest_backup',?)")
+     .bind(JSON.stringify({ at: nowIso, items: all.results || [] })).run();
+   }
    await env.DB.batch([
     env.DB.prepare("DELETE FROM sc_jobs WHERE status IN ('pending','ready','failed') AND destination_id IN (SELECT id FROM sc_destinations)"),
     env.DB.prepare("DELETE FROM sc_destinations")

@@ -311,6 +311,16 @@ input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px}
     <textarea id="bulk" placeholder="Ventas Zona Norte | https://www.facebook.com/groups/123"></textarea>
     <div class="actions"><button class="btn ghost" data-act="addBulk">Importar lista</button></div>
    </div>
+   <div class="card" id="destBackupBar" hidden>
+    <h2>Tus grupos no están en el panel</h2>
+    <p id="destBackupText" class="lead" style="margin:0 0 4px"></p>
+    <div class="actions"><button class="btn" data-act="restoreSrv" id="btnRestoreSrv" hidden>Restaurar copia del servidor</button><button class="btn" data-act="restoreLocal" id="btnRestoreLocal" hidden>Restaurar copia de este navegador</button></div>
+   </div>
+   <div class="card">
+    <h2>Exportar e importar la lista</h2>
+    <p class="lead" style="margin:0 0 4px">Bajá la lista a un archivo para tenerla a salvo, o cargá un archivo (.json o .txt). Los grupos que ya están no se duplican.</p>
+    <div class="actions"><button class="btn ghost" data-act="expJson">Exportar (.json)</button><button class="btn ghost" data-act="expTxt">Exportar (.txt)</button><label class="btn ghost" style="cursor:pointer">Importar archivo<input type="file" id="impFile" accept=".json,.txt,.csv,text/plain,application/json" hidden></label></div>
+   </div>
    <div class="actions"><button class="btn del" data-act="delAll">Eliminar todos los grupos</button></div>
    <div class="list" id="destinations"></div>
   </section>
@@ -409,9 +419,12 @@ input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px}
 
   <section id="tab-capture" hidden>
    <h1>Capturador de grupos</h1>
-   <p class="lead">Activalo, andá a Facebook en este Chrome y entrá a tus grupos de a uno, unos 5 segundos en cada uno. Se guardan solos en Grupos.</p>
+   <p class="lead">Activalo, andá a Facebook en este Chrome y entrá a tus grupos de a uno, unos 5 segundos en cada uno. Se guardan solos en Grupos. Lo que ya capturaste se conserva aunque lo vuelvas a activar.</p>
    <div class="card">
     <div class="actions" style="margin:0"><button class="btn" data-act="capStart" id="capStart">Activar capturador</button><button class="btn del" data-act="capStop" id="capStop" disabled>Stop</button></div>
+    <div class="actions"><button class="btn" data-act="capScan" id="capScan">Capturar todos mis grupos (automático)</button></div>
+    <p class="lead" style="margin:8px 0 0">El automático abre Facebook en una pestaña nueva, empieza en «Grupos a los que te has unido» y va bajando la lista de a uno, hasta el último. No cierres esa pestaña hasta que diga «Listo».</p>
+    <div class="actions"><button class="btn ghost" data-act="capFlush" id="capFlush" disabled>Guardar pendientes ahora</button><button class="btn ghost" data-act="capExport">Exportar capturados</button></div>
     <p id="capInfo">Detenido.</p>
    </div>
    <div class="list" id="capList"></div>
@@ -548,6 +561,9 @@ async function refresh(quiet){
  try{
   var r=await Promise.all([api("/api/destinations"),api("/api/campaigns"),api("/api/jobs"),api("/api/runner")]);
   S.dest=r[0].items||[];S.camp=r[1].items||[];S.jobs=r[2].items||[];S.queued=r[2].queued||0;
+  S.srvBk=null;
+  if(!S.dest.length){try{S.srvBk=(await api("/api/destinations/backup")).backup}catch(e){}}
+  backupLocal();drawBackupBar();
   renderAll();renderRunner(r[3]);planForm();homeForm();await loadCal();
   if(!quiet)toast("Datos actualizados");
  }catch(e){if(!quiet)fail(e)}
@@ -694,11 +710,74 @@ document.addEventListener("input",function(e){
  Array.prototype.forEach.call(document.querySelectorAll("#pGroups input"),function(c){var n=norm(c.parentNode.textContent).replace(/^[^a-z0-9]+/,"");c.checked=l.some(function(x){return n.indexOf(x)===0})});
 });
 
+/* ---------- Exportar / importar / copia de seguridad de grupos ---------- */
+function download(name,text,type){
+ var b=new Blob([text],{type:type||"text/plain"}),a=document.createElement("a");
+ a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();
+ setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1000);
+}
+function stamp(){return new Date().toLocaleDateString("en-CA")}
+function destRows(){return S.dest.slice().reverse().map(function(x){return {name:x.name,url:x.destination_url||"",enabled:!!x.enabled}})}
+function toTxt(rows){return rows.map(function(g){return String(g.name||"").replace(/[|\r\n]+/g," - ")+" | "+g.url}).join("\n")+"\n"}
+function parseLine(line){
+ var m=String(line||"").match(/https?:\/\/[^\s"',;|]+/);
+ if(!m)return null;
+ var parts=String(line).replace(m[0],"").split(/[|;\t,]/).map(function(x){return x.replace(/^[\s"']+|[\s"']+$/g,"")}).filter(function(x){return x&&!/^(0|1|true|false)$/i.test(x)});
+ return {name:parts[0]||"",url:m[0].replace(/^http:/i,"https:"),enabled:true};
+}
+function parseGroups(text){
+ text=String(text||"").replace(/^\uFEFF/,"");
+ var t=text.trim(),out=[];
+ if(t.charAt(0)==="["||t.charAt(0)==="{"){
+  try{
+   var j=JSON.parse(t),arr=Array.isArray(j)?j:(j.groups||j.items||[]);
+   arr.forEach(function(x){var u=x.url||x.destination_url||"";if(u)out.push({name:String(x.name||"").trim(),url:String(u),enabled:!(x.enabled===false||x.enabled===0)})});
+   return {items:out,bad:[]};
+  }catch(e){}
+ }
+ var bad=[];
+ text.split(/\r?\n/).forEach(function(l){l=l.trim();if(!l)return;var g=parseLine(l);if(g)out.push(g);else bad.push(l)});
+ return {items:out,bad:bad};
+}
+async function sendGroups(items){
+ var add=0,had=0,bad=0;
+ for(var i=0;i<items.length;i+=500){
+  var r=await api("/api/destinations/bulk","POST",{items:items.slice(i,i+500)});
+  add+=r.added;had+=r.existing;bad+=r.bad;
+ }
+ return {added:add,existing:had,bad:bad};
+}
+function sayImport(r,extraBad){
+ var bad=r.bad+(extraBad||0);
+ toast(r.added+" grupos nuevos, "+r.existing+" ya estaban"+(bad?", "+bad+" con error":""),bad>0&&!r.added);
+}
+var lastBk="";
+function backupLocal(){
+ if(!S.dest.length)return;
+ var v=JSON.stringify({at:Date.now(),items:destRows()});
+ if(v===lastBk)return;
+ lastBk=v;store("sc_dest_bk_"+store("sc_user"),v);
+}
+function localBackup(){try{return JSON.parse(store("sc_dest_bk_"+store("sc_user"))||"null")}catch(e){return null}}
+function drawBackupBar(){
+ var bar=$("destBackupBar");
+ if(S.dest.length){bar.hidden=true;return}
+ var lb=localBackup(),sb=S.srvBk,txt=[];
+ if(sb)txt.push("Copia del servidor: "+sb.count+" grupos ("+fmt(sb.at)+").");
+ if(lb&&lb.items&&lb.items.length)txt.push("Copia de este navegador: "+lb.items.length+" grupos ("+fmt(lb.at)+").");
+ $("btnRestoreSrv").hidden=!sb;$("btnRestoreLocal").hidden=!(lb&&lb.items&&lb.items.length);
+ $("destBackupText").textContent=txt.join(" ");
+ bar.hidden=!txt.length;
+}
+
 /* ---------- Capturador ---------- */
 window.addEventListener("message",function(e){
  if(e.source!==window||!e.data||e.data.sc!=="capture")return;
  var d=e.data;$("capStart").disabled=d.on;$("capStop").disabled=!d.on;
- $("capInfo").textContent=(d.on?"Capturando. ":"Detenido. ")+d.list.length+" grupos en esta captura.";
+ S.cap=d.list;var pend=d.list.filter(function(g){return g.saved===false}).length;
+ var sc=d.scan&&d.scan.state==="running";$("capScan").disabled=!!sc;
+ $("capFlush").disabled=!pend;
+ $("capInfo").textContent=(d.on?"Capturando. ":"Detenido. ")+d.list.length+" grupos capturados"+(pend?", "+pend+" pendientes de guardar en el panel (se reintenta solo; podés tocar Guardar pendientes ahora).":". Todos guardados en el panel.")+(d.scan&&d.scan.text?" "+d.scan.text:"");
  $("capList").innerHTML=d.list.map(function(g){return '<div class="item"><div class="t"><b>'+esc(g.name)+'</b><small>'+(g.saved===false?"Pendiente de guardar…":(g.old?"Ya estaba guardado":"Guardado"))+'</small></div></div>'}).join("");
  refresh(true);
 });
@@ -800,7 +879,26 @@ var ACT={
  async delAll(){
   if(!S.dest.length)return toast("No hay grupos");
   if(!confirm("¿Eliminar los "+S.dest.length+" grupos y sus publicaciones pendientes? No se puede deshacer."))return;
-  var r=await api("/api/destinations","DELETE");await refresh(true);toast(r.deleted+" grupos eliminados");
+  var ok=prompt("Se va a bajar una copia de seguridad y después se eliminan los grupos.\nPara confirmar escribí ELIMINAR (en mayúsculas):");
+  if(ok!=="ELIMINAR")return toast("No se eliminó nada");
+  download("grupos-copia-"+stamp()+".json",JSON.stringify(destRows(),null,1),"application/json");
+  var r=await api("/api/destinations","DELETE",{confirm:"ELIMINAR"});await refresh(true);toast(r.deleted+" grupos eliminados. Podés restaurarlos desde esta pestaña.");
+ },
+ expJson(){if(!S.dest.length)return toast("No hay grupos para exportar",true);download("grupos-"+stamp()+".json",JSON.stringify(destRows(),null,1),"application/json");toast(S.dest.length+" grupos exportados")},
+ expTxt(){if(!S.dest.length)return toast("No hay grupos para exportar",true);download("grupos-"+stamp()+".txt",toTxt(destRows()));toast(S.dest.length+" grupos exportados")},
+ async restoreSrv(){
+  var r=await api("/api/destinations/restore","POST");await refresh(true);toast(r.added+" grupos restaurados");
+ },
+ async restoreLocal(){
+  var lb=localBackup();if(!lb||!lb.items||!lb.items.length)return toast("No hay copia en este navegador",true);
+  sayImport(await sendGroups(lb.items));await refresh(true);
+ },
+ capScan(){ext("scanStart");toast("Abriendo Facebook...")},
+ capFlush(){ext("captureFlush");toast("Guardando pendientes...")},
+ capExport(){
+  var l=(S.cap||[]).map(function(g){return {name:g.name,url:"https://www.facebook.com/groups/"+g.slug,enabled:true}});
+  if(!l.length)return toast("Todavía no hay grupos capturados",true);
+  download("capturados-"+stamp()+".json",JSON.stringify(l,null,1),"application/json");toast(l.length+" grupos exportados");
  },
  async retryAll(){
   var r=await api("/api/jobs/retry-failed","POST");ext("run");await refresh(true);toast(r.retried+" publicaciones reintentando");
@@ -871,15 +969,11 @@ var ACT={
   toast(pick.length+" grupos elegidos al azar");
  },
  async addBulk(){
-  var lines=$("bulk").value.split(/\n/),bad=[],ok=0;
-  for(var i=0;i<lines.length;i++){
-   var line=lines[i].trim();if(!line)continue;
-   var m=line.match(/^(.+?)\s*[|;\t]\s*(https:\/\/\S+)$/);
-   if(!m){bad.push(line);continue}
-   try{await api("/api/destinations","POST",{name:m[1],url:m[2]});ok++}catch(e){bad.push(line)}
-  }
-  $("bulk").value=bad.join("\n");await refresh(true);
-  toast(ok+" grupos importados"+(bad.length?", "+bad.length+" con error (quedaron en el cuadro)":""),bad.length>0);
+  var lines=$("bulk").value.split(/\n/),items=[],bad=[];
+  lines.forEach(function(l){l=l.trim();if(!l)return;var g=parseLine(l);if(g)items.push(g);else bad.push(l)});
+  if(!items.length&&!bad.length)return toast("Pegá al menos un grupo",true);
+  var r=items.length?await sendGroups(items):{added:0,existing:0,bad:0};
+  $("bulk").value=bad.join("\n");await refresh(true);sayImport(r,bad.length);
  },
  async toggleDest(el){
   var x=S.dest.filter(function(d){return d.id===Number(el.dataset.id)})[0];
@@ -928,6 +1022,16 @@ document.addEventListener("click",async function(ev){
  var el=ev.target.closest("[data-act]");
  if(!el||!ACT[el.dataset.act])return;
  try{await ACT[el.dataset.act](el)}catch(e){fail(e)}
+});
+document.addEventListener("change",async function(ev){
+ if(ev.target.id!=="impFile")return;
+ var f=ev.target.files&&ev.target.files[0];ev.target.value="";
+ if(!f)return;
+ try{
+  var g=parseGroups(await f.text());
+  if(!g.items.length)return toast("No encontré grupos en ese archivo",true);
+  var r=await sendGroups(g.items);await refresh(true);sayImport(r,g.bad.length);
+ }catch(e){fail(e)}
 });
 document.addEventListener("input",function(ev){if(ev.target.id==="fLetter"||ev.target.id==="fText")applyFilter()});
 document.addEventListener("change",async function(ev){

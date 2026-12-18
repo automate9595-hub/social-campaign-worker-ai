@@ -37,5 +37,12 @@ Es una extensión de Chrome (carpeta `extension/`) que usa tu sesión de Faceboo
 - Si Facebook pide verificación o CAPTCHA, se frena 15 minutos y espera a que lo resuelvas vos; no intenta saltearlo.
 - Los errores aparecen en *Actividad* del panel y en el registro de la extensión.
 
+## Grupos: capturador, copias y exportar/importar
+- El capturador guarda cada grupo primero en la extensión y manda todos los pendientes al panel en **un solo pedido**. Si falla, quedan como "pendientes" y se reintentan solos (o con **Guardar pendientes ahora**). Reactivar el capturador **no** vacía lo ya capturado.
+- **Capturar todos mis grupos (automático)**: abre Facebook en una pestaña nueva, busca «Grupos a los que te has unido» y recorre la lista de arriba hacia abajo (toca «Ver más» y baja solo) hasta que no aparecen más. Los guarda en el panel y avisa «Listo». Si Facebook cambia esa pantalla y no encuentra la sección, lo avisa en vez de capturar a ciegas.
+- **Exportar capturados** baja lo capturado a un archivo, aunque todavía no esté guardado en el panel.
+- En *Grupos*: **Exportar (.json / .txt)** e **Importar archivo** (.json, .txt o .csv; no duplica los que ya están). El .txt usa el formato `Nombre | enlace`.
+- **Eliminar todos los grupos** pide escribir `ELIMINAR`, baja un archivo de respaldo y guarda además una copia en el servidor. Si la lista queda vacía, la pestaña ofrece **Restaurar** (copia del servidor o de este navegador, que se actualiza sola).
+
 ## Aviso
 Facebook no ofrece una API oficial para publicar en grupos y sus condiciones restringen la automatización: publicar en muchos grupos seguido puede generar bloqueos de la cuenta. Usá pausas largas, pocos grupos por día y solo grupos que permitan publicidad.

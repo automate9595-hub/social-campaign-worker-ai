@@ -43,6 +43,15 @@ function ensureSchema(env) {
    db.prepare("CREATE TABLE IF NOT EXISTS sc_media (id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER NOT NULL, mime TEXT NOT NULL, data TEXT NOT NULL, thumb TEXT, size INTEGER)"),
    db.prepare("CREATE TABLE IF NOT EXISTS sc_kv (k TEXT PRIMARY KEY, v TEXT)")
   ]);
+  // Indices: sin ellos cada consulta lee TODA la tabla y se gasta el limite diario de D1.
+  const p = env.PREFIX || "";
+  await db.batch([
+   db.prepare("CREATE INDEX IF NOT EXISTS " + p + "ix_jobs_status ON sc_jobs(status, scheduled_at)"),
+   db.prepare("CREATE INDEX IF NOT EXISTS " + p + "ix_jobs_sched ON sc_jobs(scheduled_at)"),
+   db.prepare("CREATE INDEX IF NOT EXISTS " + p + "ix_jobs_dest ON sc_jobs(destination_id, campaign_id)"),
+   db.prepare("CREATE INDEX IF NOT EXISTS " + p + "ix_jobs_camp ON sc_jobs(campaign_id)"),
+   db.prepare("CREATE INDEX IF NOT EXISTS " + p + "ix_media_camp ON sc_media(campaign_id)")
+  ]);
 
   const info = await db.prepare("PRAGMA table_info(sc_jobs)").all();
   const have = (info.results || []).map(r => r.name);
@@ -457,7 +466,10 @@ async function handle(request, env) {
 
   return json({ error: "Ruta no encontrada." }, 404);
  } catch (e) {
-  return json({ error: e.message || "Error interno" }, 500);
+  const msg = String(e.message || "");
+  if (/D1_ERROR/.test(msg) && /limit/i.test(msg))
+   return json({ error: "Cloudflare llegó a su límite diario gratis de la base de datos. Se renueva a las 21:00 (hora de Argentina). Ya optimizamos el uso para que no se repita." }, 503);
+  return json({ error: msg || "Error interno" }, 500);
  }
 }
 
@@ -474,6 +486,8 @@ export default {
     const own = scoped(env, u.id);
     await ensureSchema(own);
     await promoteDue(own);
+    // Historial viejo (30 dias): se borra para que las tablas no crezcan sin fin.
+    await own.DB.prepare("DELETE FROM sc_jobs WHERE status IN ('done','failed') AND scheduled_at<?").bind(new Date(Date.now() - 30 * 86400000).toISOString()).run();
    }
   })());
  }

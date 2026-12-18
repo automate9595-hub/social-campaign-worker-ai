@@ -1,6 +1,6 @@
 // Cada minuto pregunta al panel si hay una tarea lista y la publica en el grupo de Facebook
 // usando tu propia sesion de Chrome. Pausa entre grupos y tope diario incluidos.
-var VERSION = '2.4.0';
+var VERSION = '2.5.0';
 var busy = false;
 
 function get(k) { return chrome.storage.local.get(k); }
@@ -141,6 +141,7 @@ async function report(cfg, id, body) {
 function dayLimit(cfg) { return cfg.limitSet ? Number(cfg.maxPerDay) || 0 : 0; }
 
 async function tick(dry, forced) {
+  flushGroups().catch(function () {});
   if (busy) return;
   busy = true;
   var current = 'Trabajando';
@@ -253,7 +254,7 @@ async function fromPanel(msg, origin) {
   await set({ cfg: cfg });
   await beat(cfg, 'Conectado');
   if (msg.action === 'captureStart') { await set({ capture: true, captured: [], captureError: '' }); await injectCapture(); return 'Capturador activado. Entrá a tus grupos en Facebook.'; }
-  if (msg.action === 'captureStop') { await set({ capture: false }); return 'Capturador detenido.'; }
+  if (msg.action === 'captureStop') { await set({ capture: false }); await flushGroups(); return 'Capturador detenido.'; }
   if (msg.action === 'limit') {
     cfg.maxPerDay = Math.max(0, Math.floor(Number(msg.id) || 0));
     cfg.limitSet = true;
@@ -308,19 +309,28 @@ chrome.tabs.onUpdated.addListener(async function (tabId, change, tab) {
 
 // De a uno, para no pisar la lista ni duplicar grupos.
 var saving = Promise.resolve();
+// Cada grupo se anota primero en la PC y se envia al panel; si falla, se reintenta solo.
+async function flushGroups() {
+  var o = await get(['captured']);
+  var list = o.captured || [], cfg = await getCfg(), err = '';
+  for (var i = list.length - 1; i >= 0; i--) {
+    if (list[i].saved) continue;
+    try {
+      var items = (await apiJson(cfg, '/api/destinations')).items || [];
+      var exists = items.some(function (d) { var m = String(d.destination_url || '').match(/\/groups\/([^\/?#]+)/); return m && m[1] === list[i].slug; });
+      if (!exists) await apiJson(cfg, '/api/destinations', 'POST', { name: list[i].name.slice(0, 120), url: 'https://www.facebook.com/groups/' + list[i].slug });
+      list[i].saved = true; list[i].old = exists;
+    } catch (e) { err = e.message; break; }
+  }
+  await set({ captured: list, captureError: err ? 'No se pudo guardar en el panel (' + err.slice(0, 80) + '). Se reintenta solo.' : '' });
+}
 async function saveGroup(msg) {
   var o = await get(['capture', 'captured']);
   var list = o.captured || [];
   if (!o.capture || list.some(function (g) { return g.slug === msg.slug; })) return;
-  var cfg = await getCfg();
-  var items = (await apiJson(cfg, '/api/destinations')).items || [];
-  var exists = items.some(function (d) {
-    var m = String(d.destination_url || '').match(/\/groups\/([^\/?#]+)/);
-    return m && m[1] === msg.slug;
-  });
-  if (!exists) await apiJson(cfg, '/api/destinations', 'POST', { name: msg.name.slice(0, 120), url: 'https://www.facebook.com/groups/' + msg.slug });
-  list.unshift({ slug: msg.slug, name: msg.name, old: exists });
-  await set({ captured: list, captureError: '' });
+  list.unshift({ slug: msg.slug, name: msg.name, saved: false });
+  await set({ captured: list });
+  await flushGroups();
 }
 
 chrome.runtime.onMessage.addListener(function (msg, sender, send) {

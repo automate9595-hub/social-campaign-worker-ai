@@ -178,6 +178,15 @@ select option{background:var(--bg);color:var(--ink)}
 #toast.bad:before{content:"!";color:var(--bad);font-weight:800}
 .dot.on{animation:none;box-shadow:0 0 8px var(--ok)}
 @media (max-width:820px){.side{box-shadow:var(--shadow);background:var(--bg)}#toast{left:16px;right:16px}}
+.checks{display:flex;flex-direction:column;gap:8px}
+.checks div{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border-radius:12px;background:var(--soft);border:1px solid var(--line)}
+.checks i{font-style:normal;font-weight:800;width:22px;height:22px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:50%}
+.chk-ok i{background:var(--ok-soft);color:var(--ok)}.chk-warn i{background:rgba(224,170,60,.2);color:var(--warn)}.chk-bad i{background:rgba(220,70,90,.2);color:var(--bad)}
+.quick{border-color:var(--accent);background:linear-gradient(135deg,var(--accent-soft),var(--panel))}
+.quick .btn{font-size:16px;padding:13px 22px}
+.chk{display:flex;gap:8px;align-items:center;margin:10px 0}.hint{color:var(--muted);font-size:13px;margin:10px 0 0}
+.stats{grid-template-columns:repeat(4,1fr)}
+@media (max-width:820px){.stats{grid-template-columns:repeat(2,1fr)}.side{overflow-x:auto;justify-content:flex-start}.tab{flex:none;min-width:66px}}
 </style>
 </head>
 <body>
@@ -185,21 +194,23 @@ select option{background:var(--bg);color:var(--ink)}
  <aside class="side">
   <div class="brand"><i class="logo"></i>Social Campaign</div>
   <nav id="tabs" role="tablist">
+   <button class="tab" role="tab" data-tab="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Inicio</button>
    <button class="tab" role="tab" data-tab="groups"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M18 14.8c1.7.7 3 2.4 3 5.2"/></svg>Grupos<span class="n" id="nGroups">0</span></button>
    <button class="tab" role="tab" data-tab="campaigns"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h6"/></svg>Campañas<span class="n" id="nCamps">0</span></button>
-   <button class="tab" role="tab" data-tab="schedule"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>Programar<span class="n" id="nQueue">0</span></button>
+   <button class="tab" role="tab" data-tab="schedule"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>Publicar<span class="n" id="nQueue">0</span></button>
    <button class="tab" role="tab" data-tab="calendar"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendario</button>
    <button class="tab" role="tab" data-tab="activity"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Actividad</button>
    <button class="tab" role="tab" data-tab="capture"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/></svg>Capturador</button>
+   <button class="tab" role="tab" data-tab="account"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>Cuenta</button>
   </nav>
   <div class="runner"><b><i class="dot" id="rDot"></i><span id="rTitle" style="margin:0;color:inherit">Worker de Windows</span></b><span id="rInfo">Sin conexión todavía</span></div>
  </aside>
 
  <main>
   <div id="mbar"><i class="dot" id="rDot2"></i><span id="rInfo2">Worker de Windows: sin conexión</span></div>
-  <div class="card" role="status"><b>Extensión: </b><span id="extText">no detectada. Instalala o recargala y apretá F5.</span>
-   <div class="actions"><button class="btn sm" data-act="pauseW" id="bPause">Pausar worker</button><button class="btn sm" data-act="resumeW" id="bResume" hidden>Reanudar worker</button><button class="btn del sm" data-act="stopW">Detener ahora</button></div>
-   <div class="actions"><button class="btn ghost sm" data-act="theme">Cambiar tema</button><button class="btn ghost sm" data-act="sound">Probar sonidos</button></div></div>
+  <section id="tab-home" hidden>
+   <h1>Inicio</h1>
+   <p class="lead">Todo lo importante en una pantalla.</p>
   <div class="card"><b>Próxima publicación: </b><span id="timer" style="font-size:22px;font-weight:700;font-variant-numeric:tabular-nums">sin cola</span></div>
   <div class="stats">
    <div class="stat"><b id="sGroups">0</b><span>Grupos</span></div>
@@ -207,6 +218,34 @@ select option{background:var(--bg);color:var(--ink)}
    <div class="stat"><b id="sQueue">0</b><span>En cola</span></div>
    <div class="stat"><b id="sDone">0</b><span>Publicadas</span></div>
   </div>
+
+
+   <div class="card quick">
+    <h2>Publicar en todos los grupos</h2>
+    <label class="f" for="qCamp">Campaña</label><select id="qCamp"></select>
+    <label class="chk"><input type="checkbox" id="qSkip" checked> Saltar los grupos que ya recibieron esta campaña hoy</label>
+    <div class="actions"><button class="btn" data-act="publishAll">Publicar en todos ahora</button></div>
+    <p id="qInfo" class="hint">El worker publica de a un grupo, con pausa entre uno y otro, para cuidar tu cuenta.</p>
+   </div>
+  <div class="card" role="status"><h2>Control del worker</h2><b>Estado: </b><span id="extText">no detectada. Instalala o recargala y apretá F5.</span>
+   <label class="f" for="fLimit">Máximo de publicaciones por día en esta PC (0 = sin máximo)</label>
+   <input type="number" id="fLimit" min="0" value="0" style="width:110px">
+   <div class="actions"><button class="btn sm" data-act="pauseW" id="bPause">Pausar worker</button><button class="btn sm" data-act="resumeW" id="bResume" hidden>Reanudar worker</button><button class="btn del sm" data-act="stopW">Detener ahora</button></div>
+   </div>
+
+   <div class="card">
+    <h2>Revisión de funcionamiento</h2>
+    <div id="checks" class="checks"></div>
+    <div class="actions"><button class="btn ghost sm" data-act="runChecks">Revisar ahora</button></div>
+   </div>
+  </section>
+
+  <section id="tab-account" hidden>
+   <h1>Cuenta</h1>
+   <p class="lead">Tu usuario, los ajustes y las cuentas de otras personas.</p>
+   <div id="accountBox"></div>
+   <div class="card"><h2>Ajustes</h2><div class="actions"><button class="btn ghost" data-act="theme">Cambiar tema</button><button class="btn ghost" data-act="sound">Probar sonidos</button></div></div>
+  </section>
 
   <section id="tab-groups" hidden>
    <h1>Grupos</h1>
@@ -225,6 +264,7 @@ select option{background:var(--bg);color:var(--ink)}
     <textarea id="bulk" placeholder="Ventas Zona Norte | https://www.facebook.com/groups/123"></textarea>
     <div class="actions"><button class="btn ghost" data-act="addBulk">Importar lista</button></div>
    </div>
+   <div class="actions"><button class="btn del" data-act="delAll">Eliminar todos los grupos</button></div>
    <div class="list" id="destinations"></div>
   </section>
 
@@ -248,7 +288,7 @@ select option{background:var(--bg);color:var(--ink)}
   </section>
 
   <section id="tab-schedule" hidden>
-   <h1>Programar</h1>
+   <h1>Publicar</h1>
    <p class="lead">Elegí una campaña y los grupos. El worker de Windows las publica de a una, con pausas entre cada grupo.</p>
    <div class="actions" style="margin:0 0 14px"><button class="btn del" data-act="clearQueue">Cancelar todas las publicaciones en cola</button></div>
    <div class="card">
@@ -311,7 +351,7 @@ select option{background:var(--bg);color:var(--ink)}
     <label class="f" for="pDist">Cómo repartir</label>
     <select id="pDist"><option value="rotate">En orden, rotando los grupos</option><option value="random">Grupos al azar</option><option value="all">Todos los marcados, cada día</option></select>
     <div class="row">
-     <div><label class="f" for="pTimes">Publicaciones por día (si rota o es al azar)</label><input type="number" id="pTimes" min="1" max="15" value="3"></div>
+     <div><label class="f" for="pTimes">Publicaciones por día (si rota o es al azar)</label><input type="number" id="pTimes" min="1" value="3"></div>
      <div><label class="f" for="pHour">Horario</label><select id="pHour"><option value="even">Repartido parejo</option><option value="random">Horas al azar</option></select></div>
      <div><label class="f" for="pFrom">Desde</label><input type="time" id="pFrom" value="09:00"></div>
      <div><label class="f" for="pTo">Hasta</label><input type="time" id="pTo" value="21:00"></div>
@@ -333,7 +373,7 @@ select option{background:var(--bg);color:var(--ink)}
   <section id="tab-activity" hidden>
    <h1>Actividad</h1>
    <p class="lead">Publicaciones ya hechas y las que fallaron.</p>
-   <div class="actions" style="margin:0 0 12px"><button class="btn ghost" data-act="refresh">Actualizar</button></div>
+   <div class="actions" style="margin:0 0 12px"><button class="btn ghost" data-act="refresh">Actualizar</button><button class="btn ghost" data-act="retryAll">Reintentar todas las fallidas</button></div>
    <div class="list" id="history"></div>
   </section>
  </main>
@@ -363,7 +403,7 @@ function fail(e){toast(e.message||String(e),true)}
 
 /* ---------- Pestañas ---------- */
 function showTab(name){
- ["groups","campaigns","schedule","calendar","activity","capture"].forEach(function(t){$("tab-"+t).hidden=(t!==name)});
+ ["home","groups","campaigns","schedule","calendar","activity","capture","account"].forEach(function(t){$("tab-"+t).hidden=(t!==name)});
  var bs=document.querySelectorAll(".tab");
  for(var i=0;i<bs.length;i++)bs[i].setAttribute("aria-selected",bs[i].dataset.tab===name?"true":"false");
  try{localStorage.setItem("sc_tab",name)}catch(e){}
@@ -461,7 +501,7 @@ async function refresh(quiet){
  try{
   var r=await Promise.all([api("/api/destinations"),api("/api/campaigns"),api("/api/jobs"),api("/api/runner")]);
   S.dest=r[0].items||[];S.camp=r[1].items||[];S.jobs=r[2].items||[];S.queued=r[2].queued||0;
-  renderAll();renderRunner(r[3]);planForm();await loadCal();
+  renderAll();renderRunner(r[3]);planForm();homeForm();await loadCal();
   if(!quiet)toast("Datos actualizados");
  }catch(e){if(!quiet)fail(e)}
 }
@@ -584,7 +624,7 @@ function buildPlan(){
  if(!(span>0))throw Error("La hora Hasta tiene que ser mayor que Desde");
  dates.forEach(function(date){
   var n=dist==="all"?groups.length:Math.max(1,Number($("pTimes").value)||1);
-  if(n>15)over=true;
+  if(LIMIT&&n>LIMIT)over=true;
   var pool=shuffle(groups.slice());
   var times=[];for(var i=0;i<n;i++)times.push(from+($("pHour").value==="random"?Math.floor(Math.random()*span):Math.floor(span*i/n)));
   times.sort(function(a,b){return a-b}).forEach(function(t,i){
@@ -593,7 +633,7 @@ function buildPlan(){
    if(at.getTime()>now&&g)items.push([g,at.toISOString()]);
   });
  });
- if(over)throw Error("Son más de 15 publicaciones por día, el máximo de la extensión. Marcá menos grupos o veces.");
+ if(over)throw Error("Son más de "+LIMIT+" por día, el máximo que elegiste. Marcá menos grupos o veces, o subí el máximo.");
  return items;
 }
 var MONTHS=["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"],thisYear=new Date().getFullYear();
@@ -616,10 +656,50 @@ window.addEventListener("message",function(e){
  refresh(true);
 });
 
+var LIMIT=0;
+document.addEventListener("change",function(e){if(e.target.id==="fLimit")ext("limit",Number(e.target.value)||0)});
 window.addEventListener("message",function(e){
  if(e.source!==window||!e.data||e.data.sc!=="power")return;
  $("bPause").hidden=!e.data.on;$("bResume").hidden=e.data.on;
+ LIMIT=e.data.limit||0;if(document.activeElement!==$("fLimit"))$("fLimit").value=LIMIT;
 });
+
+/* ---------- Inicio: publicar en todos y revisión ---------- */
+function today0(){return new Date().toDateString()}
+function gotToday(campId,destId){
+ return S.jobs.some(function(j){
+  return j.campaign_id===campId&&j.destination_id===destId&&(j.status==="pending"||j.status==="ready"||j.status==="running"||(j.status==="done"&&new Date(j.finished_at||j.scheduled_at).toDateString()===today0()));
+ });
+}
+function etaText(n){var m=Math.round(n*3.4);return m<60?m+" minutos":Math.floor(m/60)+" h "+(m%60)+" min"}
+function drawChecks(){
+ var out=[],add=function(l,t){out.push('<div class="chk-'+l+'"><i>'+({ok:"✓",warn:"!",bad:"✕"})[l]+'</i><span>'+t+'</span></div>')};
+ var on=$("rDot").className.indexOf("on")>=0;
+ add(on?"ok":"bad",on?"Extensión conectada y enviando señal.":"La extensión no responde. Abrí Chrome en la PC que publica, revisá que la extensión esté activa y apretá F5 acá.");
+ var act=active();
+ add(act.length?"ok":"bad",act.length+(act.length===1?" grupo activo":" grupos activos")+""+(S.dest.length>act.length?" ("+(S.dest.length-act.length)+" desactivados)":"")+".");
+ var noUrl=S.dest.filter(function(x){return !/facebook\.com\/groups\//.test(x.destination_url||"")});
+ if(noUrl.length)add("bad",noUrl.length+" grupos con enlace inválido: "+esc(noUrl.slice(0,3).map(function(x){return x.name}).join(", "))+(noUrl.length>3?"…":""));
+ var seen={},dup=0;S.dest.forEach(function(x){var m=(x.destination_url||"").match(/groups\/([^\/?#]+)/);if(m){if(seen[m[1]])dup++;seen[m[1]]=1}});
+ if(dup)add("warn",dup+" grupos repetidos: se publicaría dos veces en el mismo.");
+ add(S.camp.length?"ok":"bad",S.camp.length?S.camp.length+(S.camp.length===1?" campaña.":" campañas."):"Todavía no creaste ninguna campaña.");
+ var id=Number($("qCamp").value),c=S.camp.filter(function(x){return x.id===id})[0];
+ if(c){
+  if(!(c.content||"").trim())add("bad","La campaña elegida no tiene texto.");
+  if(!(c.media&&c.media.length))add("warn","Verificá que la campaña tenga fotos: los grupos de compraventa las exigen.");
+ }
+ var run=S.jobs.filter(function(j){return j.status==="running"&&Date.now()-Date.parse(j.started_at||j.scheduled_at)>480000});
+ if(run.length)add("warn",run.length+" publicación(es) trabadas hace más de 8 minutos.");
+ var fails=S.jobs.filter(function(j){return j.status==="failed"&&new Date(j.finished_at||j.scheduled_at).toDateString()===today0()});
+ if(fails.length){var m={};fails.forEach(function(j){m[j.last_error]=(m[j.last_error]||0)+1});var top=Object.keys(m).sort(function(a,b){return m[b]-m[a]})[0];add("warn",fails.length+" fallaron hoy. Motivo más común: "+esc(top||"sin detalle"))}
+ else add("ok","Sin errores hoy.");
+ add("ok",S.queued+" en cola. Facebook tiene que estar con tu sesión iniciada en el Chrome que publica.");
+ $("checks").innerHTML=out.join("");
+}
+function homeForm(){
+ var q=$("qCamp"),v=q.value;q.innerHTML=S.camp.map(function(c){return '<option value="'+c.id+'">'+esc(c.name)+'</option>'}).join("");if(v)q.value=v;
+ drawChecks();
+}
 
 /* ---------- Cuentas ---------- */
 function store(k,v){try{if(v===undefined)return localStorage.getItem(k)||"";localStorage.setItem(k,v)}catch(e){return ""}}
@@ -643,7 +723,7 @@ function account(){
  if(!TOKEN)return showLogin();
  var box=document.createElement("div");box.className="card";
  box.innerHTML='<b>Cuenta: '+esc(store("sc_user"))+'</b> <button class="btn ghost sm" data-act="logout">Cerrar sesión</button>'+(store("sc_admin")?'<div class="row"><div><label class="f">Usuario nuevo (o existente para cambiar su clave)</label><input type="text" id="nUser" autocomplete="off"></div><div><label class="f">Contraseña</label><input type="password" id="nPass" autocomplete="new-password" style="width:100%"></div></div><div class="actions"><button class="btn sm" data-act="addUser">Guardar usuario</button></div><div id="users"></div>':'');
- var main=$("extText").closest(".card").parentNode;main.insertBefore(box,main.firstChild);
+ $("accountBox").appendChild(box);
  if(store("sc_admin"))listUsers();
 }
 async function listUsers(){
@@ -657,6 +737,27 @@ var ACT={
  async addUser(){var r=await api("/api/users","POST",{username:$("nUser").value,password:$("nPass").value});$("nUser").value="";$("nPass").value="";toast(r.changed?"Contraseña cambiada":"Usuario creado");listUsers()},
  async delUser(el){if(!confirm("¿Quitar este usuario? No podrá entrar ni publicar."))return;await api("/api/users/"+el.dataset.id,"DELETE");listUsers()},
 
+ async publishAll(){
+  var camp=Number($("qCamp").value),list=active();
+  if(!camp)return toast("Primero creá una campaña",true);
+  if(!list.length)return toast("No hay grupos activos",true);
+  var ids=list.filter(function(x){return !($("qSkip").checked&&gotToday(camp,x.id))}).map(function(x){return x.id});
+  if(!ids.length)return toast("Todos los grupos ya recibieron esta campaña hoy");
+  var bad=list.filter(function(x){return ids.indexOf(x.id)>=0&&!/facebook\.com\/groups\//.test(x.destination_url||"")});
+  if(bad.length)return toast(bad.length+" grupos tienen el enlace inválido. Corregilos o eliminalos.",true);
+  if(!confirm("Se publica esta campaña en "+ids.length+" grupos, de a uno. Tarda unos "+etaText(ids.length)+". ¿Empezar?"))return;
+  await api("/api/jobs","POST",{campaign_id:camp,destination_ids:ids,when:new Date().toISOString(),now:true,interval_minutes:0});
+  ext("run");await refresh(true);toast(ids.length+" publicaciones en cola");showTab("schedule");
+ },
+ runChecks(){drawChecks();toast("Revisión actualizada")},
+ async delAll(){
+  if(!S.dest.length)return toast("No hay grupos");
+  if(!confirm("¿Eliminar los "+S.dest.length+" grupos y sus publicaciones pendientes? No se puede deshacer."))return;
+  var r=await api("/api/destinations","DELETE");await refresh(true);toast(r.deleted+" grupos eliminados");
+ },
+ async retryAll(){
+  var r=await api("/api/jobs/retry-failed","POST");ext("run");await refresh(true);toast(r.retried+" publicaciones reintentando");
+ },
  pauseW(){ext("pause")},
  resumeW(){ext("resume")},
  stopW(){if(confirm("¿Detener ya? Se cierra la publicación en curso y no sale nada más."))ext("stop")},
@@ -798,7 +899,7 @@ document.addEventListener("change",async function(ev){
  }catch(e){fail(e)}
 });
 
-var start="groups";try{start=localStorage.getItem("sc_tab")||"groups"}catch(e){}
+var start="home";try{start=localStorage.getItem("sc_tab")||"home"}catch(e){}
 showTab(start);
 refresh(true);
 setInterval(function(){if(!document.hidden)refresh(true)},20000);

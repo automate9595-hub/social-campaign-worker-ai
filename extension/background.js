@@ -1,6 +1,6 @@
 // Cada minuto pregunta al panel si hay una tarea lista y la publica en el grupo de Facebook
 // usando tu propia sesion de Chrome. Pausa entre grupos y tope diario incluidos.
-var VERSION = '2.3.0';
+var VERSION = '2.4.0';
 var busy = false;
 
 function get(k) { return chrome.storage.local.get(k); }
@@ -137,6 +137,9 @@ async function report(cfg, id, body) {
   await flush(cfg);
 }
 
+// Limite diario: 0 o sin configurar = sin limite.
+function dayLimit(cfg) { return cfg.limitSet ? Number(cfg.maxPerDay) || 0 : 0; }
+
 async function tick(dry, forced) {
   if (busy) return;
   busy = true;
@@ -160,7 +163,7 @@ async function tick(dry, forced) {
     var count = st.day === today() ? (st.count || 0) : 0;
     var now = Date.now();
     if (!dry) {
-      if (count >= cfg.maxPerDay) { await status('Limite diario alcanzado (' + cfg.maxPerDay + ').'); await beat(cfg, 'Limite diario alcanzado'); return; }
+      if (dayLimit(cfg) && count >= dayLimit(cfg)) { await status('Llegaste al maximo de ' + dayLimit(cfg) + ' por dia que elegiste. Maniana sigue solo, o subi el maximo en el panel.'); await beat(cfg, 'Maximo diario alcanzado'); return; }
       if (!forced && st.pauseUntil && now < st.pauseUntil) { await status('En pausa: ' + (st.pauseWhy || 'esperando')); await beat(cfg, 'En pausa'); return; }
       if (!forced && st.nextAt && now < st.nextAt) { await status('Pausa entre publicaciones...'); await beat(cfg, 'Pausa entre publicaciones'); return; }
     }
@@ -251,6 +254,12 @@ async function fromPanel(msg, origin) {
   await beat(cfg, 'Conectado');
   if (msg.action === 'captureStart') { await set({ capture: true, captured: [], captureError: '' }); await injectCapture(); return 'Capturador activado. Entrá a tus grupos en Facebook.'; }
   if (msg.action === 'captureStop') { await set({ capture: false }); return 'Capturador detenido.'; }
+  if (msg.action === 'limit') {
+    cfg.maxPerDay = Math.max(0, Math.floor(Number(msg.id) || 0));
+    cfg.limitSet = true;
+    await set({ cfg: cfg });
+    return cfg.maxPerDay ? 'Máximo por día: ' + cfg.maxPerDay + '.' : 'Sin máximo por día.';
+  }
   if (msg.action === 'pause' || msg.action === 'stop') {
     cfg.enabled = false;
     await set({ cfg: cfg, forced: null });
@@ -277,7 +286,7 @@ async function fromPanel(msg, origin) {
   var st = (await get('st')).st || {};
   delete st.pauseUntil;
   await set({ st: st });
-  if (st.day === today() && st.count >= cfg.maxPerDay) return 'Se alcanzó el límite de ' + cfg.maxPerDay + ' publicaciones por día.';
+  if (dayLimit(cfg) && st.day === today() && st.count >= dayLimit(cfg)) return 'Llegaste al máximo de ' + dayLimit(cfg) + ' por día que elegiste. Subilo en el panel (0 = sin máximo).';
   var wait = Math.ceil(((st.nextAt || 0) - Date.now()) / 1000);
   if (!msg.id && wait > 0) return 'Pausa entre grupos: la siguiente sale sola en ' + (wait < 60 ? 'menos de 2 minutos' : 'unos ' + Math.ceil(wait / 60 + 1) + ' minutos') + '.';
   tick(false, msg.id).catch(function (e) { status('Error: ' + e.message); });

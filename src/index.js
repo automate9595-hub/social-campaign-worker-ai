@@ -194,6 +194,21 @@ async function handle(request, env) {
    return json({ ok: true });
   }
 
+  if (path === "/api/destinations" && method === "DELETE") {
+   const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM sc_destinations").first();
+   await env.DB.batch([
+    env.DB.prepare("DELETE FROM sc_jobs WHERE status IN ('pending','ready','failed') AND destination_id IN (SELECT id FROM sc_destinations)"),
+    env.DB.prepare("DELETE FROM sc_destinations")
+   ]);
+   return json({ ok: true, deleted: n?.n || 0 });
+  }
+
+  if (path === "/api/jobs/retry-failed" && method === "POST") {
+   const r = await env.DB.prepare("UPDATE sc_jobs SET status='pending',scheduled_at=?,last_error=NULL WHERE status='failed' AND destination_id IN (SELECT id FROM sc_destinations)").bind(new Date().toISOString()).run();
+   await promoteDue(env);
+   return json({ ok: true, retried: r.meta?.changes || 0 });
+  }
+
   if (path.startsWith("/api/destinations/") && method === "DELETE") {
    const id = idFrom(path);
    if (!id) return json({ error: "ID inválido." }, 400);

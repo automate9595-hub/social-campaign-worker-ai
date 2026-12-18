@@ -16,7 +16,7 @@
   }
   next();
   function power() {
-    chrome.storage.local.get('cfg', function (o) { window.postMessage({ sc: 'power', on: !o.cfg || o.cfg.enabled !== false }, location.origin); });
+    chrome.storage.local.get('cfg', function (o) { window.postMessage({ sc: 'power', on: !o.cfg || o.cfg.enabled !== false, limit: o.cfg && o.cfg.limitSet ? o.cfg.maxPerDay : 0 }, location.origin); });
   }
   power();
   function capture() {

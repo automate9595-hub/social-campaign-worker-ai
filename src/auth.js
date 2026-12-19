@@ -11,8 +11,34 @@ async function hash(password, salt) {
 export async function ensureAuth(db) {
  await db.batch([
   db.prepare("CREATE TABLE IF NOT EXISTS auth_users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, salt TEXT, hash TEXT, is_admin INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0)"),
-  db.prepare("CREATE TABLE IF NOT EXISTS auth_sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL)")
+  db.prepare("CREATE TABLE IF NOT EXISTS auth_sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL)"),
+  db.prepare("CREATE TABLE IF NOT EXISTS auth_meta (k TEXT PRIMARY KEY, v TEXT)")
  ]);
+}
+
+// Cuentas pedidas por el dueño: el perfil principal queda como "admin" y se crean admin2 a admin5,
+// todas con la clave 12345. Se hace UNA sola vez y de a un paso por pedido (cada clave cuesta CPU),
+// asi que no vuelve a pisar una clave que cambies despues.
+const SEED_STEPS = ["main", "admin2", "admin3", "admin4", "admin5"];
+const SEED_PASSWORD = "12345";
+async function seedAccounts(db) {
+ const row = await db.prepare("SELECT v FROM auth_meta WHERE k='seed'").first();
+ if (row && row.v === "done") return;
+ if (!(await db.prepare("SELECT id FROM auth_users WHERE id=1").first())) return; // instalacion nueva: lo crea el formulario inicial
+ const i = row && row.v ? SEED_STEPS.indexOf(row.v) + 1 : 0;
+ const name = SEED_STEPS[i];
+ if (!name) { await db.prepare("INSERT OR REPLACE INTO auth_meta (k,v) VALUES ('seed','done')").run(); return; }
+ const salt = random(), h = await hash(SEED_PASSWORD, salt);
+ if (name === "main") {
+  // Si otro usuario ya se llamaba "admin", se le cambia el nombre para liberarlo.
+  await db.prepare("UPDATE auth_users SET username='admin-viejo' || id WHERE username='admin' AND id<>1").run();
+  await db.prepare("UPDATE auth_users SET username='admin',salt=?,hash=?,active=1,fails=0,locked_until=0 WHERE id=1").bind(salt, h).run();
+ } else {
+  const old = await db.prepare("SELECT id FROM auth_users WHERE username=?").bind(name).first();
+  if (old) await db.prepare("UPDATE auth_users SET salt=?,hash=?,active=1,fails=0,locked_until=0 WHERE id=?").bind(salt, h, old.id).run();
+  else await db.prepare("INSERT OR IGNORE INTO auth_users (username,salt,hash) VALUES (?,?,?)").bind(name, salt, h).run();
+ }
+ await db.prepare("INSERT OR REPLACE INTO auth_meta (k,v) VALUES ('seed',?)").bind(i === SEED_STEPS.length - 1 ? "done" : name).run();
 }
 
 // El primer usuario (administrador) usa las tablas de siempre; los demas, las suyas.
@@ -41,6 +67,7 @@ async function session(db, user) {
 export async function handleAuth(request, env, path, json) {
  const db = env.DB, method = request.method;
  await ensureAuth(db);
+ await seedAccounts(db);
  const body = method === "POST" ? await request.clone().json().catch(() => ({})) : {};
  const username = String(body.username || "").trim().toLowerCase();
  const password = String(body.password || "");
@@ -56,6 +83,7 @@ export async function handleAuth(request, env, path, json) {
   const salt = random();
   // id fijo 1: si dos intentan a la vez, solo entra uno.
   await db.prepare("INSERT INTO auth_users (id,username,salt,hash,is_admin) VALUES (1,?,?,?,1)").bind(username, salt, await hash(password, salt)).run();
+  await db.prepare("INSERT OR REPLACE INTO auth_meta (k,v) VALUES ('seed','done')").run();
   return reply(await session(db, { id: 1, username, is_admin: 1 }));
  }
 

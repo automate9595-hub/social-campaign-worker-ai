@@ -234,6 +234,17 @@ input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px}
 #login h2{font-size:21px}
 *{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 #destinations{margin-top:14px}
+/* Contador y pausa: siempre arriba a la derecha, en todas las pestañas */
+#pill{position:fixed;top:10px;right:14px;z-index:60;display:flex;align-items:center;gap:7px;padding:4px 5px 4px 11px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--muted);font:600 12px var(--font);box-shadow:0 2px 10px rgba(0,0,0,.18);opacity:.82;transition:opacity .15s}
+#pill:hover{opacity:1}
+#pill b{font-variant-numeric:tabular-nums;color:var(--ink);font-size:13px;letter-spacing:.01em}
+#pill i{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+#pill.run i{background:var(--ok);box-shadow:0 0 7px var(--ok)}
+#pill.off i{background:var(--warn)}
+#pill button{border:0;background:var(--soft);color:var(--ink);width:26px;height:26px;border-radius:50%;cursor:pointer;font-size:12px;line-height:1;padding:0}
+#pill button:hover{background:var(--accent-soft)}
+#toast{top:52px!important}
+@media (max-width:820px){#pill{top:auto;bottom:12px;right:10px}#toast{top:12px!important}}
 </style>
 </head>
 <body>
@@ -438,6 +449,7 @@ input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px}
   </section>
  </main>
 </div>
+<div id="pill" title="Próxima publicación"><i></i><span>Próxima</span><b id="pillTime">--</b><button data-act="testSound" title="Probar sonido (hay que tocarlo una vez para activarlo)" id="pillSnd">&#128266;</button><button data-act="pillToggle" id="pillBtn" title="Pausar todo">&#10074;&#10074;</button></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -609,9 +621,15 @@ window.addEventListener("message",function(e){
  if(e.source!==window||!e.data)return;
  if(e.data.sc==="ready")ext("hello");
  if(e.data.sc==="ext"){var t=e.data.text;$("extText").textContent=t;
-  if(t.indexOf("Publicando en ")===0)beep("start");else if(t.indexOf("Publicado en ")===0)beep("done");else if(t.indexOf("Error")===0)beep("error");
+  if(t.indexOf("Publicando en ")===0)beep("start");
+  refresh(true)}
+ // Aviso de la extensión: publicada bien (sonido + cartel) o con error.
+ if(e.data.sc==="ev"&&e.data.at!==lastEv){lastEv=e.data.at;
+  if(e.data.kind==="done"){beep("done");toast("Se publicó bien en "+e.data.name)}
+  else if(e.data.kind==="error"){beep("error");toast("No se pudo publicar en "+e.data.name+": "+String(e.data.text||"").slice(0,90),true)}
   refresh(true)}
 });
+var lastEv=0;
 ext("hello");
 
 /* ---------- Sonidos: inicio (sube), publicado (tres notas), error (grave) ---------- */
@@ -634,15 +652,24 @@ try{theme(localStorage.getItem("sc_theme")||"dark")}catch(e){theme("dark")}
 /* ---------- Cronómetro ---------- */
 var nextAt=0;
 window.addEventListener("message",function(e){if(e.source===window&&e.data&&e.data.sc==="next"){nextAt=e.data.at;tickTimer()}});
-function tickTimer(){
- var el=$("timer");
- if(S.jobs.some(function(j){return j.status==="running"})){el.textContent="publicando ahora";return}
+var POWER=true;
+function timerText(){
+ if(!POWER)return "En pausa";
+ if(S.jobs.some(function(j){return j.status==="running"}))return "publicando ahora";
  var times=S.jobs.filter(function(j){return j.status==="pending"||j.status==="ready"}).map(function(j){return Date.parse(j.scheduled_at)});
- if(!times.length){el.textContent="sin cola";return}
+ if(!times.length)return "sin cola";
  var s=Math.ceil((Math.max(nextAt,Math.min.apply(null,times))-Date.now())/1000);
- if(s<=0){el.textContent="en instantes";return}
+ if(s<=0)return "en instantes";
  var h=Math.floor(s/3600),m=Math.floor(s%3600/60);
- el.textContent=(h?h+":":"")+String(m).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
+ return (h?h+":":"")+String(m).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
+}
+function tickTimer(){
+ var t=timerText(),el=$("timer"),p=$("pill");
+ if(el)el.textContent=t;
+ $("pillTime").textContent=t;
+ p.className=POWER?(t==="publicando ahora"?"run":""):"off";
+ $("pillBtn").innerHTML=POWER?"&#10074;&#10074;":"&#9654;";
+ $("pillBtn").title=POWER?"Pausar todo (termina la publicación en curso y no sigue)":"Reanudar";
 }
 setInterval(tickTimer,1000);
 
@@ -786,7 +813,7 @@ var LIMIT=0;
 document.addEventListener("change",function(e){if(e.target.id==="fLimit")ext("limit",Number(e.target.value)||0)});
 window.addEventListener("message",function(e){
  if(e.source!==window||!e.data||e.data.sc!=="power")return;
- $("bPause").hidden=!e.data.on;$("bResume").hidden=e.data.on;
+ $("bPause").hidden=!e.data.on;$("bResume").hidden=e.data.on;POWER=!!e.data.on;tickTimer();
  LIMIT=e.data.limit||0;if(document.activeElement!==$("fLimit"))$("fLimit").value=LIMIT;
 });
 
@@ -904,6 +931,8 @@ var ACT={
   var r=await api("/api/jobs/retry-failed","POST");ext("run");await refresh(true);toast(r.retried+" publicaciones reintentando");
  },
  pauseW(){ext("pause")},
+ pillToggle(){ext(POWER?"pause":"resume");toast(POWER?"Pausando: termina la publicación en curso y no sigue":"Reanudado")},
+ testSound(){beep("done");toast("Sonido activado")},
  resumeW(){ext("resume")},
  stopW(){if(confirm("¿Detener ya? Se cierra la publicación en curso y no sale nada más."))ext("stop")},
  capStart(){ext("captureStart");toast("Activando... mirá el estado arriba, en Extensión")},

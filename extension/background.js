@@ -1,6 +1,6 @@
 // Cada minuto pregunta al panel si hay una tarea lista y la publica en el grupo de Facebook
 // usando tu propia sesion de Chrome. Pausa entre grupos y tope diario incluidos.
-var VERSION = '2.7.1';
+var VERSION = '2.8.0';
 var busy = false;
 
 function get(k) { return chrome.storage.local.get(k); }
@@ -10,8 +10,23 @@ function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
 async function getCfg() {
   var o = await get('cfg');
-  return Object.assign({ maxPerDay: 15, minDelaySec: 90, maxDelaySec: 240, enabled: true }, o.cfg || {});
+  // Sin pausa propia: el tiempo entre publicaciones lo manda el panel (0 minutos = sigue enseguida).
+  return Object.assign({ maxPerDay: 15, minDelaySec: 0, maxDelaySec: 0, enabled: true }, o.cfg || {});
 }
+// Numero chiquito sobre el icono de la extension (arriba a la derecha de Chrome, en todas las pestanas).
+async function updateBadge() {
+  try {
+    var cfg = await getCfg(), st = (await get('st')).st || {}, txt = '', color = '#3b82f6';
+    var now = Date.now(), at = Math.max(st.nextAt || 0, st.pauseUntil || 0);
+    if (!cfg.enabled) { txt = 'II'; color = '#9a6b00'; }
+    else if (busy) { txt = '...'; color = '#16a34a'; }
+    else if (at > now) { var s = Math.ceil((at - now) / 1000); txt = s < 100 ? s + 's' : Math.ceil(s / 60) + 'm'; }
+    await chrome.action.setBadgeBackgroundColor({ color: color });
+    await chrome.action.setBadgeText({ text: txt });
+  } catch (e) {}
+}
+// Avisos para el panel (sonido y cartel): publicada o con error.
+async function emit(kind, name, text) { await set({ ev: { kind: kind, name: name || '', text: text || '', at: Date.now() } }); }
 async function status(text) { await set({ status: { text: text, at: Date.now() } }); }
 async function addLog(text) {
   var o = await get('log');
@@ -117,7 +132,7 @@ async function publish(cfg, job, dry) {
       if (c2 && c2.clicked) out = { ok: true, note: 'Publicada (Facebook recargo la pagina).' };
     }
     if (!out) throw new Error('Sin respuesta de la pagina de Facebook.');
-    if (!out.ok) { if (!dry) await sleep(20000); var e = new Error(out.error || 'Error desconocido'); e.human = out.human; throw e; }
+    if (!out.ok) { if (!dry) await sleep(5000); var e = new Error(out.error || 'Error desconocido'); e.human = out.human; throw e; }
     return out;
   } finally {
     if (!dry) { await sleep(1000); try { await chrome.windows.remove(win.id); } catch (e) {} }
@@ -144,7 +159,8 @@ async function tick(dry, forced) {
   flushGroups().catch(function () {});
   if (busy) return;
   busy = true;
-  var current = 'Trabajando';
+  var current = 'Trabajando', nextIn = 0;
+  updateBadge();
   var keep = setInterval(async function () {
     var c = await getCfg();
     var s = (await get('status')).status;
@@ -191,23 +207,36 @@ async function tick(dry, forced) {
       if (dry) { await status('Prueba lista: revisa la ventana de Facebook (no se publico).'); await addLog('Prueba OK, sin publicar.'); return; }
       await report(cfg, job.id, { ok: true, note: res.note || '' });
       var gap = (cfg.minDelaySec + Math.random() * Math.max(0, cfg.maxDelaySec - cfg.minDelaySec)) * 1000;
-      await set({ st: { day: today(), count: count + 1, nextAt: Date.now() + gap } });
-      chrome.alarms.create('next', { when: Date.now() + gap + 1000 });
+      await set({ st: { day: today(), count: count + 1, nextAt: gap ? Date.now() + gap : 0, fails: 0 } });
+      // Pausa 0: sigue con la proxima enseguida. Con pausa: espera justo ese tiempo (no mas).
+      if (gap < 25000) nextIn = gap + 1200; else chrome.alarms.create('next', { when: Date.now() + gap });
       await addLog('Publicado en ' + job.group_name + (res.note ? ' (' + res.note + ')' : ''));
-      await status('Publicado en ' + job.group_name + '. La proxima en cola sale a las ' + new Date(Date.now() + gap).toLocaleTimeString('es-AR') + '.');
+      await emit('done', job.group_name, res.note || '');
+      await status('Publicado en ' + job.group_name + (gap ? '. La proxima sale a las ' + new Date(Date.now() + gap).toLocaleTimeString('es-AR') + '.' : '. Sigue con la proxima.'));
     } catch (e) {
       await addLog('Error: ' + e.message);
       await status('Error: ' + e.message);
       if (!dry) {
         await report(cfg, job.id, { ok: false, error: (await getCfg()).enabled ? e.message : 'Detenida por vos. ' + e.message });
-        chrome.alarms.create('next', { when: Date.now() + (e.human ? 15 * 60000 : 2 * 60000) + 1000 });
-        var pause = e.human ? 15 * 60000 : 2 * 60000;
-        await set({ st: { day: st.day === today() ? st.day : today(), count: count, nextAt: Date.now() + 60000, pauseUntil: Date.now() + pause, pauseWhy: e.human ? 'Facebook pide verificacion' : 'revisa el error' } });
+        await emit('error', job.group_name, e.message);
+        // Un grupo con error no frena a los demas. Se frena 15 min si Facebook pide verificacion,
+        // y 5 min si fallan 3 seguidas (algo anda mal y conviene revisar).
+        var fails = (st.fails || 0) + 1;
+        var pause = e.human ? 15 * 60000 : (fails >= 3 ? 5 * 60000 : 0);
+        var base = { day: st.day === today() ? st.day : today(), count: count, nextAt: 0, fails: pause ? 0 : fails };
+        if (pause) {
+          base.pauseUntil = Date.now() + pause;
+          base.pauseWhy = e.human ? 'Facebook pide verificacion' : 'fallaron 3 seguidas: revisa el error';
+          chrome.alarms.create('next', { when: Date.now() + pause + 1000 });
+        } else nextIn = 3000;
+        await set({ st: base });
       }
     }
   } finally {
     clearInterval(keep);
     busy = false;
+    updateBadge();
+    if (nextIn && !dry) setTimeout(function () { tick(false).catch(function () {}); }, nextIn);
     var f = (await get('forced')).forced;
     if (f && !dry) { await set({ forced: null }); setTimeout(function () { tick(false, f); }, 3000); }
   }
@@ -215,7 +244,8 @@ async function tick(dry, forced) {
 
 // Si la alarma se perdio, se vuelve a crear cada vez que la extension despierta.
 chrome.alarms.get('tick').then(function (a) { if (!a) chrome.alarms.create('tick', { periodInMinutes: 1 }); });
-chrome.alarms.onAlarm.addListener(function (a) { if (a.name === 'tick' || a.name === 'next') tick(false); });
+chrome.alarms.onAlarm.addListener(function (a) { updateBadge(); if (a.name === 'tick' || a.name === 'next') tick(false); });
+updateBadge();
 chrome.runtime.onInstalled.addListener(function () { chrome.alarms.create('tick', { periodInMinutes: 1 }); tick(false); });
 chrome.runtime.onStartup.addListener(function () { tick(false); });
 // Se ejecuta en el contexto de la pagina, sobre el campo que tiene el foco.
@@ -282,6 +312,7 @@ async function fromPanel(msg, origin) {
     cfg.enabled = false;
     await set({ cfg: cfg, forced: null });
     await beat(cfg, 'Pausado');
+    updateBadge();
     var w = (await get('win')).win;
     if (msg.action === 'stop' && busy && w) { try { await chrome.windows.remove(w); } catch (e) {} return 'Detenido. No sale nada hasta que toques Reanudar.'; }
     return busy ? 'En pausa: termina la publicación en curso y no sigue.' : 'En pausa. No sale nada hasta que toques Reanudar.';
@@ -292,6 +323,7 @@ async function fromPanel(msg, origin) {
     var s = (await get('st')).st || {};
     delete s.pauseUntil;
     await set({ st: s });
+    updateBadge();
     tick(false).catch(function (e) { status('Error: ' + e.message); });
     return 'Reanudado.';
   }

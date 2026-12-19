@@ -28,7 +28,9 @@
   chrome.storage.onChanged.addListener(function (c) {
     if (c.st) next();
     if (c.cfg) power();
-    if (c.capture || c.captured || c.scan || c.scanInfo) capture(); if (c.status && c.status.newValue) say(c.status.newValue.text); });
+    if (c.capture || c.captured || c.scan || c.scanInfo) capture();
+    if (c.ev && c.ev.newValue) window.postMessage({ sc: 'ev', kind: c.ev.newValue.kind, name: c.ev.newValue.name, text: c.ev.newValue.text, at: c.ev.newValue.at }, location.origin);
+    if (c.status && c.status.newValue) say(c.status.newValue.text); });
   // Mantiene despierta la extension mientras el panel esta abierto.
   setInterval(function () { try { chrome.runtime.sendMessage({ type: 'alive' }); } catch (e) {} }, 20000);
   window.postMessage({ sc: 'ready' }, location.origin);

@@ -276,7 +276,7 @@
     click(post);
     var closed = await waitFor(function () { return !document.contains(post) || !visible(post); }, 120000);
     if (!closed) fail('La venta no se confirmo (el formulario sigue abierto).');
-    await sleep(3000);
+    await sleep(1800);
     return { ok: true, note: 'Publicada como articulo en venta.' };
   }
 
@@ -359,7 +359,7 @@
 
     var closed = await waitFor(function () { return !document.contains(dialog) || !visible(dialog) || !hasText(msg.text); }, 120000);
     if (!closed) fail('La publicacion no se confirmo (el cuadro sigue abierto).');
-    await sleep(3000);
+    await sleep(1800);
     var body = (document.body.innerText || '');
     var pending = /pendiente de aprobaci[oó]n|aprobar[aá]n|pending (admin )?approval|will be reviewed/i.test(body);
     return { ok: true, note: pending ? 'Publicada; queda pendiente de aprobacion del administrador del grupo.' : '' };

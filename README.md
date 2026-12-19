@@ -37,6 +37,16 @@ Es una extensión de Chrome (carpeta `extension/`) que usa tu sesión de Faceboo
 - Si Facebook pide verificación o CAPTCHA, se frena 15 minutos y espera a que lo resuelvas vos; no intenta saltearlo.
 - Los errores aparecen en *Actividad* del panel y en el registro de la extensión.
 
+## Publicación en cadena, contador y pausa
+- **Pausa entre publicaciones = la que pongas en el panel.** Con 0 minutos, apenas se cierra una publicación sigue enseguida con la próxima (la extensión ya no agrega pausas propias). Con pausa, espera justo ese tiempo.
+- Un grupo con error no frena a los demás. Se frena 15 min solo si Facebook pide verificación, y 5 min si fallan 3 seguidas.
+- **Contador y pausa arriba a la derecha** del panel, en todas las pestañas. ⏸ pausa todo (termina la publicación en curso y no sigue), ▶ reanuda. El 🔊 prueba y activa el sonido.
+- Al publicar bien suena un aviso y aparece el cartel «Se publicó bien en…». Si falla, otro sonido y cartel rojo.
+- El icono de la extensión en Chrome muestra la cuenta regresiva chiquita (45s, 3m) o «II» si está en pausa, y se ve en cualquier pestaña.
+
+## Cuentas
+- Una sola vez, el perfil principal queda como `admin` y se crean `admin2` a `admin5`, todas con la clave `12345` (cada una con sus propios datos). Después se puede cambiar la clave desde Cuenta y no se vuelve a pisar.
+
 ## Grupos: capturador, copias y exportar/importar
 - El capturador guarda cada grupo primero en la extensión y manda todos los pendientes al panel en **un solo pedido**. Si falla, quedan como "pendientes" y se reintentan solos (o con **Guardar pendientes ahora**). Reactivar el capturador **no** vacía lo ya capturado.
 - **Capturar todos mis grupos (automático)**: abre Facebook en una pestaña nueva, busca «Grupos a los que te has unido» y **toca cada grupo, de arriba hacia abajo**: entra, anota nombre y enlace y sigue con el siguiente. Al llegar al final de lo visible baja un poco (y toca «Ver más») hasta que no aparecen más. Tarda unos 4 segundos por grupo. Si la página se recarga en medio, retoma sin repetir. Si no encuentra la sección, lo avisa en vez de capturar a ciegas.

@@ -58,30 +58,90 @@
     return false;
   }
 
-  // Recorre la lista de arriba hacia abajo; al llegar al final baja un poco y sigue hasta que no aparezca nada nuevo.
+  function refind(slug) {
+    var hh = findHeading();
+    if (!hh) return null;
+    var ls = groupLinks(sectionRoot(hh), hh);
+    for (var i = 0; i < ls.length; i++) if (ls[i].slug === slug) return ls[i];
+    return null;
+  }
+  function currentSlug() {
+    var m = location.pathname.match(/^\/groups\/([^\/]+)/);
+    return m && !SKIP.test(m[1]) ? m[1] : '';
+  }
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+
+  // Toca cada grupo de la lista, de arriba hacia abajo: entra, anota nombre y enlace y sigue con el siguiente.
+  // Cuando no quedan grupos sin tocar a la vista, baja un poco (y toca "Ver más") hasta que no aparece nada nuevo.
   async function scan() {
-    var found = {}, total = 0, idle = 0, waited = 0;
+    var visited = {}, have = {}, tries = {}, total = 0, idle = 0, waited = 0, guard = 0;
+    // Si la pagina se recarga en medio del recorrido, los ya capturados no se vuelven a tocar.
+    var st0 = await chrome.storage.local.get(['captured', 'scanInfo']);
+    (st0.captured || []).forEach(function (g) { have[g.slug] = 1; });
+    if (st0.scanInfo && st0.scanInfo.state === 'running') total = st0.scanInfo.found || 0; // sigue contando si la pagina se recargo
     setInfo('running', 0, 'Buscando la sección "Grupos a los que te has unido"...');
-    while (true) {
+    while (guard++ < 3000) {
       if (!(await scanOn())) return;
       var h = findHeading();
       if (!h) {
         if (++waited > 20) { setInfo('error', total, 'No encontré la sección "Grupos a los que te has unido". Entrá a facebook.com/groups/feed y volvé a probar.'); chrome.runtime.sendMessage({ type: 'scanDone' }); return; }
         await sleep(1000); continue;
       }
-      var root = sectionRoot(h), links = groupLinks(root, h), fresh = [];
+      waited = 0;
+      var root = sectionRoot(h), links = groupLinks(root, h), next = null;
       for (var i = 0; i < links.length; i++) {
-        if (!found[links[i].slug]) { found[links[i].slug] = 1; fresh.push({ slug: links[i].slug, name: links[i].name }); }
+        if (!visited[links[i].slug] && !have[links[i].slug]) { next = links[i]; break; }
       }
-      if (fresh.length) {
-        total += fresh.length; idle = 0;
-        chrome.runtime.sendMessage({ type: 'groups', items: fresh });
-        setInfo('running', total, 'Recorriendo tus grupos: ' + total + ' capturados hasta ahora...');
-      } else idle++;
-      clickMore(root, h); // solo cuenta como avance si aparecen grupos nuevos
-      if (links.length) { try { links[links.length - 1].a.scrollIntoView({ block: 'end' }); } catch (e) {} }
-      await sleep(1500);
-      if (idle >= 5) break;
+      if (!next) {
+        idle++;
+        setInfo('running', total, 'Bajando en la lista para buscar más grupos... (' + total + ' capturados)');
+        clickMore(root, h);
+        if (links.length) { try { links[links.length - 1].a.scrollIntoView({ block: 'end' }); } catch (e) {} }
+        await sleep(1500);
+        if (idle >= 5) break;
+        continue;
+      }
+      idle = 0;
+      visited[next.slug] = 1;
+      setInfo('running', total, 'Tocando el grupo ' + (total + 1) + ': ' + next.name);
+      try { next.a.scrollIntoView({ block: 'center' }); } catch (e) {}
+      await sleep(rnd(400, 800));
+      // La lista se redibuja sola al bajar: se vuelve a buscar el enlace justo antes de tocarlo
+      // (tocar uno "viejo" recarga toda la pagina en vez de entrar al grupo).
+      var cur = refind(next.slug);
+      if (!cur || !document.contains(cur.a)) {
+        delete visited[next.slug];
+        tries[next.slug] = (tries[next.slug] || 0) + 1;
+        if (tries[next.slug] > 4) { visited[next.slug] = 1; have[next.slug] = 1; total++; chrome.runtime.sendMessage({ type: 'groups', items: [{ slug: next.slug, name: next.name }] }); setInfo('running', total, 'Capturado ' + total + ': ' + next.name); }
+        await sleep(500); continue;
+      }
+      next = cur;
+      var before = location.pathname;
+      if (currentSlug() !== next.slug) next.a.click();
+      var t0 = Date.now(), moved = false;
+      while (Date.now() - t0 < 8000) {
+        var cs = currentSlug();
+        if (cs && (cs === next.slug || location.pathname !== before)) { moved = true; break; }
+        await sleep(300);
+      }
+      if (!moved) {
+        // El toque no cambio de pagina: se anota igual desde la lista y se abre el enlace directo.
+        have[next.slug] = 1; total++;
+        chrome.runtime.sendMessage({ type: 'groups', items: [{ slug: next.slug, name: next.name }] });
+        setInfo('running', total, 'Capturado ' + total + ': ' + next.name);
+        await sleep(300);
+        if (currentSlug() !== next.slug) { location.href = next.a.href; return; }
+        continue;
+      }
+      // Ya adentro del grupo: se espera el titulo para tomar el nombre real.
+      await sleep(rnd(1200, 2200));
+      var slugNow = currentSlug() || next.slug, f = { name: '' }, t1 = Date.now();
+      while (Date.now() - t1 < 4000) { f = findName(slugNow); if (f.sure && f.name) break; await sleep(500); }
+      var name = (f.sure && f.name) ? f.name : next.name;
+      have[next.slug] = 1; have[slugNow] = 1; visited[slugNow] = 1; total++;
+      chrome.runtime.sendMessage({ type: 'groups', items: [{ slug: slugNow, name: name }] });
+      setInfo('running', total, 'Capturado ' + total + ': ' + name);
+      await sleep(rnd(1200, 2500));
     }
     setInfo('done', total, 'Listo: ' + total + ' grupos capturados.');
     chrome.runtime.sendMessage({ type: 'scanDone' });

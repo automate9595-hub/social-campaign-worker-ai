@@ -279,10 +279,19 @@ async function handle(request, env) {
     await env.DB.prepare("INSERT OR REPLACE INTO sc_kv (k,v) VALUES ('dest_backup',?)")
      .bind(JSON.stringify({ at: nowIso, items: all.results || [] })).run();
    }
-   await env.DB.batch([
+   // El historial (publicaciones hechas) conserva su fila pero sin grupo; asi la base no rechaza el borrado.
+   const wipe = keep => env.DB.batch([
     env.DB.prepare("DELETE FROM sc_jobs WHERE status IN ('pending','ready','failed') AND destination_id IN (SELECT id FROM sc_destinations)"),
+    keep ? env.DB.prepare("UPDATE sc_jobs SET destination_id=NULL WHERE destination_id IS NOT NULL")
+         : env.DB.prepare("DELETE FROM sc_jobs WHERE destination_id IS NOT NULL"),
     env.DB.prepare("DELETE FROM sc_destinations")
    ]);
+   try { await wipe(true); }
+   catch (e) {
+    // Si la tabla vieja no admite "sin grupo", se borra ese historial (el batch es atomico: no quedo nada a medias).
+    if (!/FOREIGN KEY|constraint|NOT NULL/i.test(String(e.message || ""))) throw e;
+    await wipe(false);
+   }
    return json({ ok: true, deleted: n?.n || 0 });
   }
 
@@ -299,7 +308,16 @@ async function handle(request, env) {
     "SELECT COUNT(*) AS n FROM sc_jobs WHERE destination_id=? AND status IN ('pending','ready','running')"
    ).bind(id).first();
    if (jobs?.n) return json({ error: "Este grupo tiene tareas pendientes. Cancelalas primero." }, 400);
-   await env.DB.prepare("DELETE FROM sc_destinations WHERE id=?").bind(id).run();
+   const one = keep => env.DB.batch([
+    keep ? env.DB.prepare("UPDATE sc_jobs SET destination_id=NULL WHERE destination_id=?").bind(id)
+         : env.DB.prepare("DELETE FROM sc_jobs WHERE destination_id=?").bind(id),
+    env.DB.prepare("DELETE FROM sc_destinations WHERE id=?").bind(id)
+   ]);
+   try { await one(true); }
+   catch (e) {
+    if (!/FOREIGN KEY|constraint|NOT NULL/i.test(String(e.message || ""))) throw e;
+    await one(false);
+   }
    return json({ ok: true });
   }
 

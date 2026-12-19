@@ -1,6 +1,6 @@
 // Cada minuto pregunta al panel si hay una tarea lista y la publica en el grupo de Facebook
 // usando tu propia sesion de Chrome. Pausa entre grupos y tope diario incluidos.
-var VERSION = '2.7.0';
+var VERSION = '2.7.1';
 var busy = false;
 
 function get(k) { return chrome.storage.local.get(k); }

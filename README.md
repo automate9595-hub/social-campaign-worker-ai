@@ -39,7 +39,7 @@ Es una extensión de Chrome (carpeta `extension/`) que usa tu sesión de Faceboo
 
 ## Grupos: capturador, copias y exportar/importar
 - El capturador guarda cada grupo primero en la extensión y manda todos los pendientes al panel en **un solo pedido**. Si falla, quedan como "pendientes" y se reintentan solos (o con **Guardar pendientes ahora**). Reactivar el capturador **no** vacía lo ya capturado.
-- **Capturar todos mis grupos (automático)**: abre Facebook en una pestaña nueva, busca «Grupos a los que te has unido» y recorre la lista de arriba hacia abajo (toca «Ver más» y baja solo) hasta que no aparecen más. Los guarda en el panel y avisa «Listo». Si Facebook cambia esa pantalla y no encuentra la sección, lo avisa en vez de capturar a ciegas.
+- **Capturar todos mis grupos (automático)**: abre Facebook en una pestaña nueva, busca «Grupos a los que te has unido» y **toca cada grupo, de arriba hacia abajo**: entra, anota nombre y enlace y sigue con el siguiente. Al llegar al final de lo visible baja un poco (y toca «Ver más») hasta que no aparecen más. Tarda unos 4 segundos por grupo. Si la página se recarga en medio, retoma sin repetir. Si no encuentra la sección, lo avisa en vez de capturar a ciegas.
 - **Exportar capturados** baja lo capturado a un archivo, aunque todavía no esté guardado en el panel.
 - En *Grupos*: **Exportar (.json / .txt)** e **Importar archivo** (.json, .txt o .csv; no duplica los que ya están). El .txt usa el formato `Nombre | enlace`.
 - **Eliminar todos los grupos** pide escribir `ELIMINAR`, baja un archivo de respaldo y guarda además una copia en el servidor. Si la lista queda vacía, la pestaña ofrece **Restaurar** (copia del servidor o de este navegador, que se actualiza sola).
